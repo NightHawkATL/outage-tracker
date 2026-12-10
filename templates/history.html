@@ -8,317 +8,145 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <style>
         html { font-size: {{ config.ui_text_size }}; }
-        body { background-color: #121212; color: #e0e0e0; margin-top: 30px; margin-bottom: 50px; }
-        .card { background-color: #1e1e1e; border: none; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-        .history-item { background-color: #2a2a2a; border-left: 4px solid; }
-        .border-grid { border-color: #ff9800 !important; }
-        .border-ups { border-color: #f44336 !important; }
-        .border-wd { border-color: #0dcaf0 !important; }
-        .border-snmp { border-color: #9c27b0 !important; }
-        .history-scroll { max-height: 540px; overflow-y: auto; }
+        body { background: #121212; color: #e0e0e0; margin: 30px 0 50px; }
+        .card { background: #1e1e1e; border: 0; box-shadow: 0 4px 6px rgba(0,0,0,.3); }
+        .history-list { height: min(60vh, 520px); min-height: 220px; overflow-y: auto; }
+        .history-entry { border-left: 4px solid #6c757d; background: #292929; }
+        .history-entry[data-category="grid"] { border-color: #ff9800; }
+        .history-entry[data-category="ups"] { border-color: #f44336; }
+        .history-entry[data-category="watchdog"] { border-color: #0dcaf0; }
+        .history-entry[data-category="snmp"] { border-color: #b46dcc; }
+        .history-entry[data-category="mqtt_errors"], .history-entry[data-category="tailscale_errors"] { border-color: #ffc107; }
+        .history-entry summary { cursor: pointer; }
+        .history-entry summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+        .history-title { display: inline-block; max-width: min(60vw, 680px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+        .history-details { overflow-wrap: anywhere; }
     </style>
 </head>
 <body>
-
-    <!-- Layout Logic -->
-    {% set show_nut = state.nut_enabled %}
-    {% set show_wd = config.watchdog_ip or config.watchdog_ip_2 or history.watchdog %}
-    {% set show_snmp = config.snmp_ip or config.snmp_ip_2 or history.snmp %}
-
-    {% set active_panels = 1 %}
-    {% if show_nut %}{% set active_panels = active_panels + 1 %}{% endif %}
-    {% if show_wd %}{% set active_panels = active_panels + 1 %}{% endif %}
-    {% if show_snmp %}{% set active_panels = active_panels + 1 %}{% endif %}
-
-    {% if config.ui_layout == '1x4' %}
-        {% set container_width = '1500px' %}
-        {% if active_panels == 4 %} {% set col_class = 'col-xl-3 col-lg-6' %}
-        {% elif active_panels == 3 %} {% set col_class = 'col-lg-4 col-md-6' %}
-        {% elif active_panels == 2 %} {% set col_class = 'col-md-6' %}
-        {% else %} {% set col_class = 'col-lg-8 mx-auto' %} {% endif %}
-    {% else %}
-        <!-- NVR 2x2 Grid -->
-        {% set container_width = '1100px' %}
-        {% if active_panels >= 2 %} {% set col_class = 'col-md-6' %}
-        {% else %} {% set col_class = 'col-lg-8 mx-auto' %} {% endif %}
-    {% endif %}
-
-    <div class="container" style="max-width: {{ container_width }};">
-        <!-- Header -->
+    <div class="container" style="max-width: {{ '1500px' if config.ui_layout == '1x4' else '1100px' }};">
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
             <div>
                 <h2 class="mb-1 d-flex align-items-center fs-3">
-                    <img src="{{ url_for('static', filename='logo.svg') }}" alt="Logo" style="height: 40px; margin-right: 12px;">
-                    <span class="d-none d-sm-inline">Outage Tracker History</span>
-                    <span class="d-inline d-sm-none">History</span>
+                    <img src="{{ url_for('static', filename='logo.svg') }}" alt="" style="height: 40px; margin-right: 12px;">
+                    Outage Tracker History
                 </h2>
-                <div class="d-flex align-items-center flex-wrap gap-2 ms-1 small">
-                    <a href="https://github.com/NightHawkATL/outage-tracker" target="_blank" class="text-decoration-none text-muted d-inline-flex align-items-center me-2" title="GitHub Repository">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" class="bi bi-github me-1" viewBox="0 0 16 16">
-                            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
-                        </svg>
-                        GitHub
-                    </a>
-                    <a href="https://github.com/NightHawkATL/outage-tracker" target="_blank" class="badge text-bg-dark border border-secondary text-decoration-none d-inline-flex align-items-center" title="Star on GitHub">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="#ffc107" class="bi bi-star-fill me-1" viewBox="0 0 16 16">
-                            <path d="M3.612 15.443c-.386.198-.824-.149-.746-.592l.83-4.73L.173 6.765c-.329-.314-.158-.888.283-.95l4.898-.696L7.538.792c.197-.39.73-.39.927 0l2.184 4.327 4.898.696c.441.062.612.636.282.95l-3.522 3.356.83 4.73c.078.443-.36.79-.746.592L8 13.187l-4.389 2.256z"/>
-                        </svg>
-                        Star
-                    </a>
-                    <a href="https://github.com/NightHawkATL/outage-tracker/subscription" target="_blank" class="badge text-bg-dark border border-secondary text-decoration-none d-inline-flex align-items-center" title="Watch on GitHub">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-eye-fill me-1" viewBox="0 0 16 16">
-                            <path d="M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0"/>
-                            <path d="M0 8s3-5.5 8-5.5S16 8 16 8s-3 5.5-8 5.5S0 8 0 8m8 3.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7"/>
-                        </svg>
-                        Watch
-                    </a>
-                    <a href="https://hub.docker.com/r/nighthawkatl/outage-tracker" target="_blank" class="badge text-bg-dark border border-secondary text-decoration-none d-inline-flex align-items-center" title="Star on Docker Hub">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="#0db7ed" class="bi bi-star-fill me-1" viewBox="0 0 16 16">
-                            <path d="M3.612 15.443c-.386.198-.824-.149-.746-.592l.83-4.73L.173 6.765c-.329-.314-.158-.888.283-.95l4.898-.696L7.538.792c.197-.39.73-.39.927 0l2.184 4.327 4.898.696c.441.062.612.636.282.95l-3.522 3.356.83 4.73c.078.443-.36.79-.746.592L8 13.187l-4.389 2.256z"/>
-                        </svg>
-                        Docker Hub
-                    </a>
+                <div class="d-flex flex-wrap gap-2 ms-1 small">
+                    <a href="https://github.com/NightHawkATL/outage-tracker" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-muted">GitHub</a>
+                    <a href="https://github.com/NightHawkATL/outage-tracker" target="_blank" rel="noopener noreferrer" class="badge text-bg-dark border border-secondary text-decoration-none">⭐ Star</a>
+                    <a href="https://github.com/NightHawkATL/outage-tracker/subscription" target="_blank" rel="noopener noreferrer" class="badge text-bg-dark border border-secondary text-decoration-none">👁️ Watch</a>
+                    <a href="https://hub.docker.com/r/nighthawkatl/outage-tracker" target="_blank" rel="noopener noreferrer" class="badge text-bg-dark border border-secondary text-decoration-none">🐳 Docker Hub</a>
                 </div>
             </div>
-            <div>
-                <a href="/" class="btn btn-outline-light me-2">🏠 Dashboard</a>
-                <a href="/config" class="btn btn-outline-secondary me-2">⚙️ Settings</a>
+            <div class="d-flex flex-wrap justify-content-center gap-2">
+                <a href="/" class="btn btn-outline-light">🏠 Dashboard</a>
+                <a href="/config" class="btn btn-outline-secondary">⚙️ Settings</a>
                 <a href="/logout" class="btn btn-outline-danger">🚪 Logout</a>
             </div>
         </div>
 
-        {% set any_more = (history.grid|length > 2) or (show_nut and history.ups|length > 2) or (show_wd and history.watchdog|length > 2) or (show_snmp and history.snmp|length > 2) %}
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-            <div>
-                {% if any_more %}
-                <button class="btn btn-outline-light btn-sm" type="button" data-bs-toggle="collapse" data-bs-target=".history-collapse-group" onclick="this.innerText = this.innerText.trim() === 'Show More' ? 'Show Less' : 'Show More';">Show More</button>
-                {% endif %}
+        <div class="card p-3 p-md-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h3 class="fs-5 mb-0">Event history <span class="text-body-secondary fs-6">({{ records|length }} shown)</span></h3>
+                <div class="d-flex flex-wrap gap-2">
+                    <a class="btn btn-outline-info btn-sm" href="{{ url_for('export_history_csv', **filters) }}">Export CSV</a>
+                    <a class="btn btn-outline-info btn-sm" href="{{ url_for('export_history_backup') }}">Download JSON backup</a>
+                    {% if backup_available %}
+                    <form method="POST" action="{{ url_for('undo_history_clear_route') }}" onsubmit="return confirm('Restore the last clear? Events recorded since then will be lost.');">
+                        <button class="btn btn-outline-warning btn-sm" type="submit">↩️ Undo Last Clear</button>
+                    </form>
+                    {% endif %}
+                    <button class="btn btn-outline-danger btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#clearHistoryModal">🗑️ Clear History</button>
+                </div>
             </div>
-            <div>
-                {% if backup_available %}
-                <form method="POST" action="/history/undo" class="d-inline" onsubmit="return confirm('Restore history to how it was before the last clear? Any events recorded since then will be lost.');">
-                    <button type="submit" class="btn btn-outline-warning btn-sm me-2">↩️ Undo Last Clear</button>
-                </form>
-                {% endif %}
-                <button class="btn btn-outline-danger btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#clearHistoryModal">🗑️ Clear History</button>
+
+            <form method="GET" action="{{ url_for('history_page') }}" class="row g-2 align-items-end mb-3">
+                <div class="col-12 col-md-3">
+                    <label class="form-label small" for="category">Category</label>
+                    <select class="form-select" id="category" name="category">
+                        <option value="all">All categories</option>
+                        {% for key, label in categories.items() %}
+                        <option value="{{ key }}" {{ 'selected' if filters.category == key }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="form-label small" for="search">Search</label>
+                    <input class="form-control" id="search" name="search" value="{{ filters.search }}" placeholder="Name, target, or message">
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small" for="from_date">From</label>
+                    <input class="form-control" type="date" id="from_date" name="from_date" value="{{ filters.from_date }}">
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small" for="to_date">Through</label>
+                    <input class="form-control" type="date" id="to_date" name="to_date" value="{{ filters.to_date }}">
+                </div>
+                <div class="col-12 col-md-2 d-flex gap-2">
+                    <button type="submit" class="btn btn-outline-light">Filter</button>
+                    <a href="{{ url_for('history_page') }}" class="btn btn-outline-secondary">Reset</a>
+                </div>
+            </form>
+
+            <p class="small text-body-secondary mb-2">Newest first · Times use the local time recorded for each event (current setting: {{ config.timezone }}); older times are not converted if the setting changes. CSV exports the filtered results; JSON backs up all stored history (no in-app restore). Exports may contain device addresses and error details.</p>
+            <div class="history-list pe-2" role="region" aria-label="History entries" tabindex="0">
+                {% for record in records %}
+                <details class="history-entry rounded p-3 mb-2" data-category="{{ record.category }}">
+                    <summary>
+                        <span class="badge text-bg-secondary me-1">{{ record.label }}</span>
+                        <strong class="history-title">{{ record.title }}</strong>
+                        {% if record.entry.duration_mins is defined %}<span class="badge text-bg-dark ms-1">{{ record.entry.duration_mins }} min</span>{% endif %}
+                        <span class="d-block small text-body-secondary mt-1">{{ record.timestamp or 'Time unavailable' }}</span>
+                    </summary>
+                    <dl class="history-details row small mt-3 mb-0">
+                        {% for key, value in record.entry.items() %}
+                        <dt class="col-sm-3">{{ key.replace('_', ' ')|title }}</dt>
+                        <dd class="col-sm-9">{{ format_history_value(key, value) }}</dd>
+                        {% endfor %}
+                    </dl>
+                </details>
+                {% else %}
+                <p class="text-center text-body-secondary py-4">No history entries match these filters.</p>
+                {% endfor %}
             </div>
         </div>
-
-        <div class="row g-4 justify-content-center">
-            
-            <!-- 1. Grid History Column -->
-            <div class="{{ col_class }}">
-                <div class="card p-4 h-100">
-                    <div class="d-flex justify-content-between align-items-center mb-4">
-                        <h5 class="text-warning mb-0">⚡ Grid Outage Events</h5>
-                    </div>
-                    {% if not history.grid %}
-                        <p class="text-center text-muted mt-3">No historical outages recorded.</p>
-                    {% else %}
-                        <div class="d-flex flex-column gap-3">
-                            {% for event in history.grid[:2] %}
-                                <div class="p-3 history-item border-grid rounded">
-                                    <div class="d-flex justify-content-between">
-                                        <h6 class="mb-1 text-white">{{ event.company }} (Zip: {{ event.zip }})</h6>
-                                        <span class="badge bg-secondary">{{ event.duration_mins }} mins</span>
-                                    </div>
-                                    <div class="small text-muted mb-1">Max Affected: <strong>{{ event.max_affected }}</strong></div>
-                                    <div class="small text-secondary">Started: {{ event.start }}<br>Ended: {{ event.end }}</div>
-                                </div>
-                            {% endfor %}
-                            {% if history.grid|length > 2 %}
-                            <div class="collapse history-collapse-group history-scroll" id="collapseGrid">
-                                <div class="d-flex flex-column gap-3">
-                                {% for event in history.grid[2:] %}
-                                    <div class="p-3 history-item border-grid rounded">
-                                        <div class="d-flex justify-content-between">
-                                            <h6 class="mb-1 text-white">{{ event.company }} (Zip: {{ event.zip }})</h6>
-                                            <span class="badge bg-secondary">{{ event.duration_mins }} mins</span>
-                                        </div>
-                                        <div class="small text-muted mb-1">Max Affected: <strong>{{ event.max_affected }}</strong></div>
-                                        <div class="small text-secondary">Started: {{ event.start }}<br>Ended: {{ event.end }}</div>
-                                    </div>
-                                {% endfor %}
-                                </div>
-                            </div>
-                            {% endif %}
-                        </div>
-                    {% endif %}
-                </div>
-            </div>
-
-            <!-- 2. UPS History Column -->
-            {% if show_nut %}
-            <div class="{{ col_class }}">
-                <div class="card p-4 h-100">
-                    <div class="d-flex justify-content-between align-items-center mb-4">
-                        <h5 class="text-danger mb-0">🔋 UPS "On Battery" Events</h5>
-                    </div>
-                    {% if not history.ups %}
-                        <p class="text-center text-muted mt-3">No battery events recorded.</p>
-                    {% else %}
-                        <div class="d-flex flex-column gap-3">
-                            {% for event in history.ups[:2] %}
-                                <div class="p-3 history-item border-ups rounded">
-                                    <div class="d-flex justify-content-between">
-                                        <h6 class="mb-1 text-white">{{ event.ups_name }}</h6>
-                                        <span class="badge bg-secondary">{{ event.duration_mins }} mins</span>
-                                    </div>
-                                    <div class="small text-muted mb-1">Battery Lowest Point: <strong class="text-danger">{{ event.min_charge }}%</strong></div>
-                                    <div class="small text-secondary">Started: {{ event.start }}<br>Ended: {{ event.end }}</div>
-                                </div>
-                            {% endfor %}
-                            {% if history.ups|length > 2 %}
-                            <div class="collapse history-collapse-group history-scroll" id="collapseUps">
-                                <div class="d-flex flex-column gap-3">
-                                {% for event in history.ups[2:] %}
-                                    <div class="p-3 history-item border-ups rounded">
-                                        <div class="d-flex justify-content-between">
-                                            <h6 class="mb-1 text-white">{{ event.ups_name }}</h6>
-                                            <span class="badge bg-secondary">{{ event.duration_mins }} mins</span>
-                                        </div>
-                                        <div class="small text-muted mb-1">Battery Lowest Point: <strong class="text-danger">{{ event.min_charge }}%</strong></div>
-                                        <div class="small text-secondary">Started: {{ event.start }}<br>Ended: {{ event.end }}</div>
-                                    </div>
-                                {% endfor %}
-                                </div>
-                            </div>
-                            {% endif %}
-                        </div>
-                    {% endif %}
-                </div>
-            </div>
-            {% endif %}
-
-            <!-- 3. Watchdog History Column -->
-            {% if show_wd %}
-            <div class="{{ col_class }}">
-                <div class="card p-4 h-100">
-                    <div class="d-flex justify-content-between align-items-center mb-4">
-                        <h5 class="text-info mb-0">🌐 Network Downtime Events</h5>
-                    </div>
-                    {% if not history.watchdog %}
-                        <p class="text-center text-muted mt-3">No downtime events recorded.</p>
-                    {% else %}
-                        <div class="d-flex flex-column gap-3">
-                            {% for event in history.watchdog[:2] %}
-                                <div class="p-3 history-item border-wd rounded">
-                                    <div class="d-flex justify-content-between">
-                                        <h6 class="mb-1 text-white text-break">Target: {{ event.target }}</h6>
-                                        <span class="badge bg-secondary">{{ event.duration_mins }} mins</span>
-                                    </div>
-                                    <div class="small text-secondary mt-1">Offline: {{ event.start }}<br>Restored: {{ event.end }}</div>
-                                </div>
-                            {% endfor %}
-                            {% if history.watchdog|length > 2 %}
-                            <div class="collapse history-collapse-group history-scroll" id="collapseWd">
-                                <div class="d-flex flex-column gap-3">
-                                {% for event in history.watchdog[2:] %}
-                                    <div class="p-3 history-item border-wd rounded">
-                                        <div class="d-flex justify-content-between">
-                                            <h6 class="mb-1 text-white text-break">Target: {{ event.target }}</h6>
-                                            <span class="badge bg-secondary">{{ event.duration_mins }} mins</span>
-                                        </div>
-                                        <div class="small text-secondary mt-1">Offline: {{ event.start }}<br>Restored: {{ event.end }}</div>
-                                    </div>
-                                {% endfor %}
-                                </div>
-                            </div>
-                            {% endif %}
-                        </div>
-                    {% endif %}
-                </div>
-            </div>
-            {% endif %}
-
-            <!-- 4. SNMP Hardware Column -->
-            {% if show_snmp %}
-            <div class="{{ col_class }}">
-                <div class="card p-4 h-100">
-                    <div class="d-flex justify-content-between align-items-center mb-4">
-                        <h5 class="mb-0" style="color: #9c27b0;">🔄 Hardware Reboots</h5>
-                    </div>
-                    {% if not history.snmp %}
-                        <p class="text-center text-muted mt-3">No hardware reboots recorded.</p>
-                    {% else %}
-                        <div class="d-flex flex-column gap-3">
-                            {% for event in history.snmp[:2] %}
-                                <div class="p-3 history-item border-snmp rounded">
-                                    <div class="d-flex justify-content-between">
-                                        <h6 class="mb-1 text-white text-break">{{ event.name }}</h6>
-                                    </div>
-                                    <div class="small text-muted mb-1">Prev Uptime: <strong class="text-danger">{{ event.old_uptime }}</strong></div>
-                                    <div class="small text-secondary">Rebooted: {{ event.time }}<br>IP: {{ event.ip }}</div>
-                                </div>
-                            {% endfor %}
-                            {% if history.snmp|length > 2 %}
-                            <div class="collapse history-collapse-group history-scroll" id="collapseSnmp">
-                                <div class="d-flex flex-column gap-3">
-                                {% for event in history.snmp[2:] %}
-                                    <div class="p-3 history-item border-snmp rounded">
-                                        <div class="d-flex justify-content-between">
-                                            <h6 class="mb-1 text-white text-break">{{ event.name }}</h6>
-                                        </div>
-                                        <div class="small text-muted mb-1">Prev Uptime: <strong class="text-danger">{{ event.old_uptime }}</strong></div>
-                                        <div class="small text-secondary">Rebooted: {{ event.time }}<br>IP: {{ event.ip }}</div>
-                                    </div>
-                                {% endfor %}
-                                </div>
-                            </div>
-                            {% endif %}
-                        </div>
-                    {% endif %}
-                </div>
-            </div>
-            {% endif %}
-
-        </div>
-
-        <!-- Footer -->
-        <div class="row mt-5">
-            <div class="col-12 text-center text-muted small pb-2">
-                Outage Tracker History
-            </div>
-        </div>
-
+        <div class="text-center text-body-secondary small mt-4">Outage Tracker History</div>
     </div>
 
-    <!-- Clear History Modal -->
-    <div class="modal fade" id="clearHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="clearHistoryModal" tabindex="-1" aria-labelledby="clearHistoryTitle" aria-hidden="true">
         <div class="modal-dialog">
-            <form method="POST" action="/history/clear" onsubmit="return confirm('This will permanently remove the selected history entries. A one-time undo will be available afterwards. Continue?');">
+            <form method="POST" action="{{ url_for('clear_history_route') }}" id="clearHistoryForm">
                 <div class="modal-content bg-dark text-white border-secondary">
                     <div class="modal-header border-secondary">
-                        <h5 class="modal-title">🗑️ Clear History</h5>
+                        <h5 class="modal-title" id="clearHistoryTitle">🗑️ Clear History</h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body">
+                        <p class="small text-body-secondary">Download a JSON backup first if you need to keep a copy. Clearing all categories includes MQTT and Tailscale errors.</p>
                         <div class="mb-3">
-                            <label class="form-label">Category</label>
-                            <select name="category" class="form-select bg-dark text-white border-secondary">
-                                <option value="all">All Categories</option>
-                                <option value="grid">Grid Outage Events</option>
-                                <option value="ups">UPS "On Battery" Events</option>
-                                <option value="watchdog">Network Downtime Events</option>
-                                <option value="snmp">Hardware Reboots</option>
+                            <label class="form-label" for="clearCategory">Category</label>
+                            <select name="category" id="clearCategory" class="form-select">
+                                <option value="all">All categories</option>
+                                {% for key, label in categories.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label">What to clear</label>
-                            <select name="mode" id="clearMode" class="form-select bg-dark text-white border-secondary" onchange="toggleClearModeFields()">
+                            <label class="form-label" for="clearMode">What to clear</label>
+                            <select name="mode" id="clearMode" class="form-select">
                                 <option value="all">Delete everything</option>
-                                <option value="date">Keep everything newer than a date</option>
-                                <option value="count">Keep only the N most recent entries</option>
+                                <option value="date">Keep entries on or after a date</option>
+                                <option value="count">Keep the most recently recorded entries per category</option>
                             </select>
                         </div>
-                        <div class="mb-3" id="clearDateField" style="display:none;">
-                            <label class="form-label">Keep entries on/after</label>
-                            <input type="date" name="clear_date" class="form-control bg-dark text-white border-secondary">
+                        <div class="mb-3" id="clearDateField" hidden>
+                            <label class="form-label" for="clearDate">Keep entries on/after</label>
+                            <input type="date" id="clearDate" name="clear_date" class="form-control">
                         </div>
-                        <div class="mb-3" id="clearCountField" style="display:none;">
-                            <label class="form-label">Number of entries to keep</label>
-                            <input type="number" name="clear_count" min="1" class="form-control bg-dark text-white border-secondary" placeholder="e.g. 10">
+                        <div class="mb-3" id="clearCountField" hidden>
+                            <label class="form-label" for="clearCount">Number to keep per category</label>
+                            <input type="number" id="clearCount" name="clear_count" min="1" class="form-control">
                         </div>
+                        <p class="mb-0" id="clearSummary" aria-live="polite"></p>
                     </div>
                     <div class="modal-footer border-secondary">
                         <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
@@ -328,15 +156,41 @@
             </form>
         </div>
     </div>
-
-    <!-- Bootstrap Bundle (Required for Collapse feature) -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        function toggleClearModeFields() {
-            const mode = document.getElementById('clearMode').value;
-            document.getElementById('clearDateField').style.display = mode === 'date' ? '' : 'none';
-            document.getElementById('clearCountField').style.display = mode === 'count' ? '' : 'none';
+        const historyCounts = {{ clear_preview|tojson }};
+        const clearForm = document.getElementById('clearHistoryForm');
+        const clearMode = document.getElementById('clearMode');
+        const clearDate = document.getElementById('clearDate');
+        const clearCount = document.getElementById('clearCount');
+        function updateClearPreview() {
+            const mode = clearMode.value;
+            const category = document.getElementById('clearCategory').value;
+            document.getElementById('clearDateField').hidden = mode !== 'date';
+            document.getElementById('clearCountField').hidden = mode !== 'count';
+            clearDate.required = mode === 'date';
+            clearCount.required = mode === 'count';
+            if ((mode === 'date' && !clearDate.value) || (mode === 'count' && (!clearCount.value || Number(clearCount.value) < 1))) {
+                document.getElementById('clearSummary').textContent = 'Choose a valid value to preview the number of entries to remove.';
+                return null;
+            }
+            let count = 0;
+            for (const [key, dates] of Object.entries(historyCounts)) {
+                if (category !== 'all' && key !== category) continue;
+                if (mode === 'all') count += dates.length;
+                else if (mode === 'date') count += dates.filter(date => date && date < clearDate.value).length;
+                else count += Math.max(0, dates.length - Number(clearCount.value));
+            }
+            document.getElementById('clearSummary').textContent = `${count} entries will be removed. Entries recorded after this page loaded may change this count.`;
+            return count;
         }
+        clearForm.addEventListener('input', updateClearPreview);
+        clearForm.addEventListener('change', updateClearPreview);
+        clearForm.addEventListener('submit', event => {
+            const count = updateClearPreview();
+            if (count === null || !confirm(`Clear approximately ${count} entries? A one-time undo will be available.`)) event.preventDefault();
+        });
+        updateClearPreview();
     </script>
 </body>
 </html>

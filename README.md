@@ -36,10 +36,12 @@ If you already have a UPS, why do you need to poll the power company and your in
 * **Built-in Tailscale VPN:** No need to install VPN software on your Docker host. Outage Tracker runs its own internal Tailscale daemon to securely bridge your cloud VPS to your home network. The Settings page shows the installed Tailscale version and lets you apply available updates in-place, without waiting for a new container image.
 * **Zero-Knowledge Security:** Sensitive API tokens, VPN auth keys, and home coordinates are configured as "Write-Only" in the UI. Once saved, they are encrypted and hidden from the frontend to protect your data.
 * **Rich Map Notifications:** Optionally integrate a free Mapbox API key to instantly generate and attach a street-level map of the outage area directly to your phone's lock screen.
-* **Event History Logs:** Persistently tracks the duration, severity, and timestamps of every local grid outage, UPS battery event, hardware reboots, and network downtime so you can review your infrastructure stability over time. The view limits to the 2 most recent events to keep things tidy, with an option to load the full history logs.
+* **Event History Logs:** Review grid and Home Mains events, UPS battery events, hardware reboots, network downtime, and MQTT/Tailscale errors in a compact, scrollable list. Filter by category, text, or date; download the filtered results as a spreadsheet-compatible CSV or download all stored history as a JSON backup. Exports can contain device addresses and error details, so share them carefully. The JSON file preserves the stored history data, but there is no in-app import; keep a copy outside the container. Clear selected categories or older entries after backing up; the one-time undo replaces the current history, including events recorded since the clear.
 * **Built-in Time Zone:** The app manages internal clocks entirely from a UI dropdown meaning there is no longer a need to mount TZ data into Docker compose! 
 
 ---
+
+History timestamps use the local time recorded for each event and are displayed as `YYYY-MM-DD hh:mm:ss AM/PM`; changing the configured time zone does not convert older entries. Older entries recorded only to the minute display `00` seconds. The application currently retains the latest 50 entries per event category and 20 errors per service; export regularly if a longer archive is needed.
 
 ## 📂 Folder Structure
 

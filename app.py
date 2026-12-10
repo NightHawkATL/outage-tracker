@@ -13,9 +13,11 @@ import subprocess
 import re
 import urllib.parse
 import hashlib
+import csv
+import io
 from datetime import datetime, timedelta
 from functools import wraps
-from flask import Flask, render_template, jsonify, request, redirect, url_for, session
+from flask import Flask, render_template, jsonify, request, redirect, url_for, session, Response, abort
 from cryptography.fernet import Fernet
 from werkzeug.security import generate_password_hash, check_password_hash
 import paho.mqtt.publish as mqtt_publish
@@ -32,7 +34,15 @@ log.setLevel(logging.ERROR)
 CONFIG_FILE = "data/config.json"
 HISTORY_FILE = "data/history.json"
 HISTORY_BACKUP_FILE = "data/history_backup.json"
-HISTORY_DATE_FIELDS = {"grid": "start", "ups": "start", "watchdog": "start", "snmp": "time"}
+HISTORY_CATEGORIES = {
+    "grid": "Grid",
+    "ups": "UPS",
+    "watchdog": "Network",
+    "snmp": "Hardware",
+    "mqtt_errors": "MQTT errors",
+    "tailscale_errors": "Tailscale errors",
+}
+HISTORY_TIMESTAMP_FORMAT = "%Y-%m-%d %I:%M:%S %p"
 KEY_DIR = "/app/auth_key"
 KEY_FILE = os.path.join(KEY_DIR, "secret.key")
 MQTT_PUBLISH_LOCK = threading.Lock()
@@ -501,7 +511,7 @@ def log_service_error(service, error_msg):
     if key not in hist:
         hist[key] = []
     now_dt = datetime.now()
-    now_str = now_dt.strftime("%Y-%m-%d %I:%M:%S %p")
+    now_str = now_dt.strftime(HISTORY_TIMESTAMP_FORMAT)
     if hist[key]:
         last_entry = hist[key][-1]
         if last_entry.get("error") == str(error_msg):
@@ -516,12 +526,24 @@ def backup_history():
         shutil.copyfile(HISTORY_FILE, HISTORY_BACKUP_FILE)
 
 def parse_history_timestamp(value):
-    try:
-        return datetime.strptime(value, "%Y-%m-%d %I:%M %p")
-    except Exception:
-        return None
+    for timestamp_format in (HISTORY_TIMESTAMP_FORMAT, "%Y-%m-%d %I:%M %p"):
+        try:
+            return datetime.strptime(value, timestamp_format)
+        except (ValueError, TypeError):
+            continue
+    return None
 
-def filter_history_entries(entries, mode, cutoff_date, keep_count, date_field):
+def history_timestamp(entry):
+    return parse_history_timestamp(entry.get("start") or entry.get("time", ""))
+
+def format_history_value(key, value):
+    if key in ("time", "start", "end"):
+        timestamp = parse_history_timestamp(value)
+        if timestamp:
+            return timestamp.strftime(HISTORY_TIMESTAMP_FORMAT)
+    return value
+
+def filter_history_entries(entries, mode, cutoff_date, keep_count):
     if mode == "all":
         return []
     if mode == "count":
@@ -533,11 +555,72 @@ def filter_history_entries(entries, mode, cutoff_date, keep_count, date_field):
             return entries
         kept = []
         for entry in entries:
-            ts = parse_history_timestamp(entry.get(date_field, ""))
+            ts = history_timestamp(entry)
             if ts is None or ts >= cutoff_date:
                 kept.append(entry)
         return kept
     return entries
+
+def history_records(history):
+    records = []
+    for category, label in HISTORY_CATEGORIES.items():
+        for entry in history.get(category, []):
+            timestamp = history_timestamp(entry)
+            if category == "grid":
+                title = entry.get("status") or entry.get("company") or "Grid outage"
+            elif category == "ups":
+                title = entry.get("ups_name") or "UPS battery event"
+            elif category == "watchdog":
+                title = entry.get("target") or "Network downtime"
+            elif category == "snmp":
+                title = entry.get("name") or "Hardware reboot"
+            else:
+                title = entry.get("error") or label
+            records.append({
+                "category": category, "label": label, "title": title,
+                "timestamp": format_history_value("time", entry.get("start") or entry.get("time", "")),
+                "sort_time": timestamp.isoformat() if timestamp else "",
+                "entry": entry,
+            })
+    return sorted(records, key=lambda record: record["sort_time"], reverse=True)
+
+def history_filters():
+    category = request.args.get("category", "all")
+    if category != "all" and category not in HISTORY_CATEGORIES:
+        abort(400, "Invalid history category")
+    filters = {
+        "category": category,
+        "search": request.args.get("search", "").strip(),
+        "from_date": request.args.get("from_date", ""),
+        "to_date": request.args.get("to_date", ""),
+    }
+    for key in ("from_date", "to_date"):
+        if filters[key]:
+            try:
+                datetime.strptime(filters[key], "%Y-%m-%d")
+            except ValueError:
+                abort(400, "Invalid history date")
+    if filters["from_date"] and filters["to_date"] and filters["from_date"] > filters["to_date"]:
+        abort(400, "Start date must not be after end date")
+    return filters
+
+def filtered_history_records(records, filters):
+    result = []
+    search = filters["search"].casefold()
+    for record in records:
+        if filters["category"] != "all" and record["category"] != filters["category"]:
+            continue
+        if search and search not in json.dumps(record["entry"], ensure_ascii=False).casefold() and search not in record["label"].casefold():
+            continue
+        date = record["sort_time"][:10]
+        if (filters["from_date"] or filters["to_date"]) and not date:
+            continue
+        if filters["from_date"] and date < filters["from_date"]:
+            continue
+        if filters["to_date"] and date > filters["to_date"]:
+            continue
+        result.append(record)
+    return result
 
 app_config = load_config()
 
@@ -1141,7 +1224,7 @@ def poll_ha_mains():
         headers = {"Authorization": f"Bearer {token}"}
         endpoint = f"{url}/api/states/{entity}"
         now_dt = datetime.now()
-        now_str = now_dt.strftime("%Y-%m-%d %I:%M %p")
+        now_str = now_dt.strftime(HISTORY_TIMESTAMP_FORMAT)
 
         try:
             resp = requests.get(endpoint, headers=headers, timeout=5)
@@ -1304,42 +1387,96 @@ def index():
 @login_required
 def history_page():
     history_data = load_history()
-    history_data["grid"] = history_data["grid"][::-1]
-    history_data["ups"] = history_data["ups"][::-1]
-    history_data["watchdog"] = history_data.get("watchdog", [])[::-1]
-    history_data["snmp"] = history_data.get("snmp", [])[::-1]
+    filters = history_filters()
+    all_records = history_records(history_data)
     backup_available = os.path.exists(HISTORY_BACKUP_FILE)
-    return render_template("history.html", state=state, config=app_config, history=history_data, backup_available=backup_available)
+    return render_template(
+        "history.html", config=app_config, categories=HISTORY_CATEGORIES,
+        records=filtered_history_records(all_records, filters),
+        filters=filters, backup_available=backup_available, format_history_value=format_history_value,
+        clear_preview={
+            category: [timestamp.isoformat()[:10] if timestamp else "" for entry in history_data.get(category, [])
+                       for timestamp in [history_timestamp(entry)]]
+            for category in HISTORY_CATEGORIES
+        },
+    )
+
+@app.route("/history/export.csv")
+@login_required
+def export_history_csv():
+    records = filtered_history_records(history_records(load_history()), history_filters())
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    columns = [
+        ("Event time", None), ("Category", None), ("Start", "start"), ("End", "end"),
+        ("Duration (minutes)", "duration_mins"), ("Company", "company"), ("ZIP", "zip"),
+        ("Maximum affected", "max_affected"), ("UPS", "ups_name"),
+        ("Lowest battery (%)", "min_charge"), ("Network target", "target"),
+        ("Hardware name", "name"), ("IP address", "ip"), ("Previous uptime", "old_uptime"),
+        ("Status", "status"), ("Error", "error"), ("Additional fields (JSON)", None),
+    ]
+    writer.writerow([header for header, _ in columns])
+    known_fields = {key for _, key in columns if key} | {"time"}
+    for record in records:
+        entry = record["entry"]
+        extra = {key: value for key, value in entry.items() if key not in known_fields}
+        values = [record["timestamp"], record["label"]]
+        values.extend(format_history_value(key, entry.get(key, "")) for _, key in columns[2:-1])
+        values.append(json.dumps(extra, ensure_ascii=False) if extra else "")
+        # Spreadsheet applications interpret certain leading characters as formulas.
+        writer.writerow([
+            "'" + value if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@"))
+            or isinstance(value, str) and value.startswith(("\t", "\r", "\n"))
+            else value for value in values
+        ])
+    response = Response("\ufeff" + output.getvalue(), mimetype="text/csv")
+    response.headers["Content-Disposition"] = 'attachment; filename="outage-tracker-history.csv"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+@app.route("/history/backup.json")
+@login_required
+def export_history_backup():
+    response = Response(json.dumps(load_history(), indent=4, ensure_ascii=False) + "\n", mimetype="application/json")
+    response.headers["Content-Disposition"] = 'attachment; filename="outage-tracker-history-backup.json"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 @app.route("/history/clear", methods=["POST"])
 @login_required
 def clear_history_route():
-    category = request.form.get("category", "all")
-    mode = request.form.get("mode", "all")
+    category = request.form.get("category")
+    mode = request.form.get("mode")
+    if category != "all" and category not in HISTORY_CATEGORIES:
+        abort(400, "Invalid history category")
+    if mode not in ("all", "date", "count"):
+        abort(400, "Invalid clear mode")
 
     cutoff_date = None
     if mode == "date":
         try:
             cutoff_date = datetime.strptime(request.form.get("clear_date", "").strip(), "%Y-%m-%d")
         except ValueError:
-            cutoff_date = None
+            abort(400, "A valid cutoff date is required")
 
     keep_count = None
     if mode == "count":
         try:
             keep_count = int(request.form.get("clear_count", "").strip())
         except ValueError:
-            keep_count = None
+            abort(400, "A valid number of entries is required")
+        if keep_count < 1:
+            abort(400, "At least one entry must be kept")
 
     history_data = load_history()
     backup_history()
 
-    categories = ["grid", "ups", "watchdog", "snmp"] if category == "all" else [category]
+    categories = HISTORY_CATEGORIES if category == "all" else [category]
     for cat in categories:
         if cat not in history_data:
             continue
         history_data[cat] = filter_history_entries(
-            history_data[cat], mode, cutoff_date, keep_count, HISTORY_DATE_FIELDS.get(cat, "start")
+            history_data[cat], mode, cutoff_date, keep_count
         )
 
     save_history(history_data)
@@ -1804,7 +1941,7 @@ def poll_snmp():
                                     send_pushover("🔄 Hardware Reboot", f"{name} ({ip}) has rebooted.\nNew Uptime: {format_uptime(new_uptime_s)}", priority=0)
                                     hist = load_history()
                                     hist["snmp"].append({
-                                        "name": name, "ip": ip, "time": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
+                                        "name": name, "ip": ip, "time": datetime.now().strftime(HISTORY_TIMESTAMP_FORMAT),
                                         "old_uptime": format_uptime(s_state["uptime_s"])
                                     })
                                     save_history(hist)
@@ -2026,8 +2163,8 @@ def poll_watchdog():
                         hist = load_history()
                         hist["watchdog"].append({
                             "target": f"{name} ({ip}:{port})", 
-                            "start": wd_state["down_time"].strftime("%Y-%m-%d %I:%M %p"),
-                            "end": datetime.now().strftime("%Y-%m-%d %I:%M %p"), 
+                            "start": wd_state["down_time"].strftime(HISTORY_TIMESTAMP_FORMAT),
+                            "end": datetime.now().strftime(HISTORY_TIMESTAMP_FORMAT),
                             "duration_mins": int(elapsed)
                         })
                         save_history(hist)
@@ -2185,8 +2322,8 @@ def poll_nut():
                             elapsed = (datetime.now() - ups_state["ob_start_time"]).total_seconds() / 60
                             hist = load_history()
                             hist["ups"].append({
-                                "ups_name": ups_name, "start": ups_state["ob_start_time"].strftime("%Y-%m-%d %I:%M %p"),
-                                "end": datetime.now().strftime("%Y-%m-%d %I:%M %p"), "duration_mins": int(elapsed), "min_charge": ups_state["min_charge"]
+                                "ups_name": ups_name, "start": ups_state["ob_start_time"].strftime(HISTORY_TIMESTAMP_FORMAT),
+                                "end": datetime.now().strftime(HISTORY_TIMESTAMP_FORMAT), "duration_mins": int(elapsed), "min_charge": ups_state["min_charge"]
                             })
                             save_history(hist)
                             if ups_state["alert_sent"]:
@@ -2312,8 +2449,8 @@ def poll_gp_outages():
                         elapsed = (datetime.now() - state["outage_start_time"]).total_seconds() / 60
                         hist = load_history()
                         hist["grid"].append({
-                            "company": company, "zip": zip_c, "start": state["outage_start_time"].strftime("%Y-%m-%d %I:%M %p"),
-                            "end": datetime.now().strftime("%Y-%m-%d %I:%M %p"), "duration_mins": int(elapsed), "max_affected": state["outage_max_affected"]
+                            "company": company, "zip": zip_c, "start": state["outage_start_time"].strftime(HISTORY_TIMESTAMP_FORMAT),
+                            "end": datetime.now().strftime(HISTORY_TIMESTAMP_FORMAT), "duration_mins": int(elapsed), "max_affected": state["outage_max_affected"]
                         })
                         save_history(hist)
 
