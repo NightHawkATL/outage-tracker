@@ -20,6 +20,7 @@ steps:
       - python -V
       - pip install --no-cache-dir -r requirements.txt
       - python -m py_compile app.py reset_auth.py
+      - python -m unittest discover -s tests -v
       - echo "Smoke test passed"
 
 ---
